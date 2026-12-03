@@ -90,7 +90,9 @@ class PrayerProgressCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
+          _CardProgressBar(progress: progress),
+          const SizedBox(height: 12),
           Row(
             children: [
               for (var i = 0; i < PrayerName.values.length; i++) ...[
@@ -109,6 +111,62 @@ class PrayerProgressCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _CardProgressBar extends StatelessWidget {
+  const _CardProgressBar({required this.progress});
+
+  final DailyPrayerProgress progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final completed = PrayerName.values.where((p) {
+      final s = progress.statusOf(p);
+      return s == PrayerStatus.onTime || s == PrayerStatus.late;
+    }).length;
+    final ratio = completed / PrayerName.values.length;
+
+    return Row(
+      children: [
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: Container(
+              height: 6,
+              color: const Color(0x33FFFFFF),
+              alignment: Alignment.centerLeft,
+              child: FractionallySizedBox(
+                widthFactor: ratio.clamp(0.0, 1.0),
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(99),
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF00E676), Color(0xFFB388FF)],
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x8800E676),
+                        blurRadius: 8,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Text(
+          '$completed/5',
+          style: const TextStyle(
+            color: Color(0xFFEBD9FF),
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
     );
   }
 }

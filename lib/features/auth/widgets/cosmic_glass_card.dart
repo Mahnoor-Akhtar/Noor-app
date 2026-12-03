@@ -152,16 +152,22 @@ class CosmicAuthHeader extends StatelessWidget {
     super.key,
     required this.title,
     required this.subtitle,
+    this.compact = false,
   });
 
   final String title;
   final String subtitle;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final screenW = MediaQuery.sizeOf(context).width;
-    final titleSize = (screenW * 0.082).clamp(26.0, 34.0);
-    final subSize = (screenW * 0.037).clamp(13.0, 15.5);
+    final titleSize = compact
+        ? (screenW * 0.068).clamp(22.0, 28.0)
+        : (screenW * 0.082).clamp(26.0, 34.0);
+    final subSize = compact
+        ? (screenW * 0.033).clamp(12.0, 13.5)
+        : (screenW * 0.037).clamp(13.0, 15.5);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -186,18 +192,18 @@ class CosmicAuthHeader extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 6),
+        SizedBox(height: compact ? 4 : 6),
         Text(
           subtitle,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: subSize,
-            height: 1.35,
+            height: compact ? 1.25 : 1.35,
             fontWeight: FontWeight.w400,
             color: const Color(0xFFE5DAF6),
           ),
         ),
-        const SizedBox(height: 12),
+        SizedBox(height: compact ? 8 : 12),
         Row(
           children: [
             Expanded(
@@ -278,6 +284,7 @@ class CosmicTextField extends StatefulWidget {
     this.isPassword = false,
     this.keyboardType,
     this.textInputAction = TextInputAction.next,
+    this.height = 50.0,
   });
 
   final TextEditingController controller;
@@ -286,6 +293,7 @@ class CosmicTextField extends StatefulWidget {
   final bool isPassword;
   final TextInputType? keyboardType;
   final TextInputAction textInputAction;
+  final double height;
 
   @override
   State<CosmicTextField> createState() => _CosmicTextFieldState();
@@ -307,7 +315,8 @@ class _CosmicTextFieldState extends State<CosmicTextField> {
       onFocusChange: (focused) => setState(() => _hasFocus = focused),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        height: 50,
+        height: widget.height,
+        alignment: Alignment.center,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(26),
           color: const Color(0x6A1B063A),
@@ -331,6 +340,7 @@ class _CosmicTextFieldState extends State<CosmicTextField> {
           obscureText: _obscure,
           keyboardType: widget.keyboardType,
           textInputAction: widget.textInputAction,
+          textAlignVertical: TextAlignVertical.center,
           style: const TextStyle(
             color: Colors.white,
             fontSize: 15,
@@ -338,10 +348,11 @@ class _CosmicTextFieldState extends State<CosmicTextField> {
           ),
           cursorColor: const Color(0xFFE59EFF),
           decoration: InputDecoration(
+            isDense: true,
             border: InputBorder.none,
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 18,
-              vertical: 14,
+              vertical: 0,
             ),
             hintText: widget.hintText,
             hintStyle: const TextStyle(
@@ -381,21 +392,23 @@ class _CosmicTextFieldState extends State<CosmicTextField> {
   }
 }
 
-/// Vivid glowing neon-purple pill CTA button with centered label & right arrow.
+/// Vivid glowing neon-purple pill CTA button with centered label.
 class CosmicGlowButton extends StatelessWidget {
   const CosmicGlowButton({
     super.key,
     required this.label,
     required this.onPressed,
+    this.height = 52.0,
   });
 
   final String label;
   final VoidCallback onPressed;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 52,
+      height: height,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(28),
         gradient: const LinearGradient(
@@ -456,26 +469,14 @@ class CosmicGlowButton extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        label,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.2,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Icon(
-                        Icons.arrow_forward_rounded,
-                        color: Colors.white,
-                        size: 20,
-                      ),
-                    ],
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.2,
+                    ),
                   ),
                 ),
               ),
@@ -494,11 +495,13 @@ class CosmicAuthFooter extends StatelessWidget {
     required this.prompt,
     required this.actionLabel,
     required this.onActionTap,
+    this.compact = false,
   });
 
   final String prompt;
   final String actionLabel;
   final VoidCallback onActionTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -546,12 +549,15 @@ class CosmicAuthFooter extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 6),
+        SizedBox(height: compact ? 3 : 6),
         GestureDetector(
           onTap: onActionTap,
           behavior: HitTestBehavior.opaque,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            padding: EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: compact ? 2 : 4,
+            ),
             child: Text(
               actionLabel,
               style: const TextStyle(

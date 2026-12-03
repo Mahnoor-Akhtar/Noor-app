@@ -2,10 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noor/features/auth/screens/sign_in_screen.dart';
 import 'package:noor/features/auth/screens/sign_up_screen.dart';
+import 'package:noor/features/levels/screens/level_map_screen.dart';
 import 'package:noor/features/splash/noor_splash_screen.dart';
 import 'package:noor/main.dart';
+import 'package:noor/services/auth_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
   testWidgets('NoorApp renders NoorSplashScreen without extra UI', (tester) async {
     await tester.pumpWidget(const NoorApp());
     await tester.pump(const Duration(milliseconds: 500));
@@ -59,7 +65,7 @@ void main() {
       expect(tester.takeException(), isNull);
     }
 
-    // Complete the 3-second splash + 500ms fade transition to Sign In.
+    // Complete the 3-second splash + async SharedPreferences check + 500ms fade.
     await tester.pump(const Duration(seconds: 3));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
@@ -78,5 +84,22 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(NoorSignInScreen), findsOneWidget);
+  });
+
+  testWidgets(
+      'NoorSplashScreen skips SignIn and navigates to LevelMap when isLoggedIn is true',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      AuthService.isLoggedInKey: true,
+    });
+
+    await tester.pumpWidget(const NoorApp());
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 600));
+
+    expect(find.byType(NoorLevelMapScreen), findsOneWidget);
+    expect(find.byType(NoorSignInScreen), findsNothing);
   });
 }

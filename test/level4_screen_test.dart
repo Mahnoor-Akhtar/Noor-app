@@ -22,7 +22,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 450));
 
     expect(find.byType(NoorLevel4Screen), findsOneWidget);
-    expect(find.text('Level 3: Tilawat'), findsOneWidget);
+    expect(find.text('Level 4: Zikr'), findsOneWidget);
     expect(find.text('30 Days'), findsOneWidget);
 
     for (final prayer in PrayerName.values) {

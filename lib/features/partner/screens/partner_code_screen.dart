@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../services/auth_service.dart';
 import '../../auth/widgets/cosmic_glass_card.dart';
 import '../painters/handshake_emblem_painter.dart';
 import '../painters/partner_code_backdrop_painter.dart';
@@ -35,12 +37,19 @@ class _NoorPartnerCodeScreenState extends State<NoorPartnerCodeScreen>
   late final AnimationController _ambientController;
   late final PartnerCodeBackdropPainter _backdropPainter;
   late final HandshakeEmblemPainter _handshakePainter;
+  final TextEditingController _partnerCodeController = TextEditingController();
+  final AuthService _authService = AuthService();
+
+  late String _activeInviteCode;
+  String? _pairedPartnerName;
+  bool _isLinking = false;
   bool _copied = false;
   Timer? _copiedResetTimer;
 
   @override
   void initState() {
     super.initState();
+    _activeInviteCode = widget.inviteCode;
     _ambientController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 16),
@@ -51,6 +60,80 @@ class _NoorPartnerCodeScreenState extends State<NoorPartnerCodeScreen>
     _handshakePainter = HandshakeEmblemPainter(
       breathAnimation: _ambientController,
     );
+    _loadInviteAndPartnerState();
+  }
+
+  Future<void> _loadInviteAndPartnerState() async {
+    if (Firebase.apps.isEmpty) return;
+    final user = _authService.currentUser;
+    if (user == null) return;
+
+    try {
+      final code = await _authService.getOrCreateMyInviteCode();
+      final profile = await _authService.getUserProfile(user.uid);
+      final partnerUid = profile?['partnerUid'] as String?;
+      String? partnerName;
+      if (partnerUid != null && partnerUid.isNotEmpty) {
+        final partnerProfile = await _authService.getUserProfile(partnerUid);
+        partnerName =
+            (partnerProfile?['name'] as String?) ??
+            (partnerProfile?['email'] as String?) ??
+            'Partner';
+      }
+
+      if (!mounted) return;
+      setState(() {
+        if (code != null && code.isNotEmpty) {
+          _activeInviteCode = code;
+        }
+        _pairedPartnerName = partnerName;
+      });
+    } catch (_) {
+      // Keep fallback UI state if offline.
+    }
+  }
+
+  Future<void> _handleLinkPartner() async {
+    if (_isLinking) return;
+    FocusScope.of(context).unfocus();
+    final entered = _partnerCodeController.text.trim();
+    if (entered.isEmpty) {
+      _showSnackBar('Please enter your friend\'s invite code.', isError: true);
+      return;
+    }
+
+    if (Firebase.apps.isEmpty || _authService.currentUser == null) {
+      _showSnackBar('Please sign in first to pair accounts.', isError: true);
+      return;
+    }
+
+    setState(() => _isLinking = true);
+    try {
+      final partnerName = await _authService.linkWithPartnerCode(entered);
+      if (!mounted) return;
+      _partnerCodeController.clear();
+      setState(() => _pairedPartnerName = partnerName);
+      _showSnackBar('Paired with $partnerName!');
+    } catch (e) {
+      if (!mounted) return;
+      _showSnackBar(AuthService.getErrorMessage(e), isError: true);
+    } finally {
+      if (mounted) setState(() => _isLinking = false);
+    }
+  }
+
+  void _showSnackBar(String message, {bool isError = false}) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message, style: const TextStyle(color: Colors.white)),
+          duration: const Duration(seconds: 2),
+          backgroundColor: isError
+              ? const Color(0xFF7A1238)
+              : const Color(0xFF3E1478),
+        ),
+      );
   }
 
   @override
@@ -68,27 +151,20 @@ class _NoorPartnerCodeScreenState extends State<NoorPartnerCodeScreen>
   @override
   void dispose() {
     _copiedResetTimer?.cancel();
+    _partnerCodeController.dispose();
     _ambientController.dispose();
     super.dispose();
   }
 
   Future<void> _handleCopy() async {
-    widget.onCopyTap?.call(widget.inviteCode);
+    widget.onCopyTap?.call(_activeInviteCode);
     setState(() => _copied = true);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('Invite code ${widget.inviteCode} copied'),
-          duration: const Duration(seconds: 2),
-          backgroundColor: const Color(0xFF3E1478),
-        ),
-      );
+    _showSnackBar('Invite code $_activeInviteCode copied');
     _copiedResetTimer?.cancel();
     _copiedResetTimer = Timer(const Duration(seconds: 2), () {
       if (mounted) setState(() => _copied = false);
     });
-    await Clipboard.setData(ClipboardData(text: widget.inviteCode));
+    await Clipboard.setData(ClipboardData(text: _activeInviteCode));
   }
 
   Future<void> _handleShare() async {
@@ -97,18 +173,10 @@ class _NoorPartnerCodeScreenState extends State<NoorPartnerCodeScreen>
       return;
     }
     final inviteText =
-        'Join me on Noor! Use my partner invite code: ${widget.inviteCode}';
+        'Join me on Noor! Use my partner invite code: $_activeInviteCode';
     await Clipboard.setData(ClipboardData(text: inviteText));
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text('Invite link copied to clipboard'),
-          duration: Duration(seconds: 2),
-          backgroundColor: Color(0xFF4A1890),
-        ),
-      );
+    _showSnackBar('Invite link copied to clipboard');
   }
 
   @override
@@ -201,37 +269,153 @@ class _NoorPartnerCodeScreenState extends State<NoorPartnerCodeScreen>
                           ),
                           SizedBox(height: (h * 0.022).clamp(14.0, 20.0)),
                           _InviteCodeBox(
-                            code: widget.inviteCode,
+                            code: _activeInviteCode,
                             codeFontSize: codeFontSize,
                             copied: _copied,
                             onCopyTap: _handleCopy,
                           ),
                           SizedBox(height: (h * 0.022).clamp(14.0, 20.0)),
                           _ShareInviteButton(onPressed: _handleShare),
-                          SizedBox(height: (h * 0.024).clamp(14.0, 22.0)),
-                          const _GoldIconDivider(
-                            icon: SizedBox(
-                              width: 22,
-                              height: 24,
-                              child: CustomPaint(
-                                painter: GoldHourglassPainter(),
+                          SizedBox(height: (h * 0.020).clamp(12.0, 18.0)),
+                          if (_pairedPartnerName != null)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(14),
+                                color: const Color(0x3300E676),
+                                border: Border.all(
+                                  color: const Color(0x8800E676),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Icon(
+                                    Icons.verified_rounded,
+                                    color: Color(0xFF00E676),
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      'Paired with $_pairedPartnerName',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          else ...[
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _partnerCodeController,
+                                    textCapitalization:
+                                        TextCapitalization.characters,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: 1.5,
+                                    ),
+                                    decoration: InputDecoration(
+                                      hintText: "Enter Friend's Code",
+                                      hintStyle: TextStyle(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.5,
+                                        ),
+                                        fontSize: 13.5,
+                                        letterSpacing: 0.2,
+                                      ),
+                                      filled: true,
+                                      fillColor: const Color(0x401A0736),
+                                      isDense: true,
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 12,
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                        borderSide: const BorderSide(
+                                          color: Color(0x66D6B2FF),
+                                        ),
+                                      ),
+                                      focusedBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                        borderSide: const BorderSide(
+                                          color: Color(0xFFFFD882),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                ElevatedButton(
+                                  onPressed:
+                                      _isLinking ? null : _handleLinkPartner,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF8E24F5),
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 12,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  child: _isLinking
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : const Text(
+                                          'Connect',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                ),
+                              ],
+                            ),
+                            SizedBox(height: (h * 0.018).clamp(10.0, 16.0)),
+                            const _GoldIconDivider(
+                              icon: SizedBox(
+                                width: 22,
+                                height: 24,
+                                child: CustomPaint(
+                                  painter: GoldHourglassPainter(),
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 10),
-                          const FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              'Wait for your partner to join',
-                              maxLines: 1,
-                              style: TextStyle(
-                                color: Color(0xF0F2EAFF),
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.w400,
-                                letterSpacing: 0.2,
+                            const SizedBox(height: 10),
+                            const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Wait for your partner to join',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  color: Color(0xF0F2EAFF),
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w400,
+                                  letterSpacing: 0.2,
+                                ),
                               ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),

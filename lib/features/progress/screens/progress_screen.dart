@@ -1,8 +1,14 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../services/auth_service.dart';
+import '../../../services/prayer_sync_service.dart';
 import '../../auth/widgets/cosmic_glass_card.dart';
 import '../../calendar/screens/calendar_screen.dart';
 import '../models/prayer_progress.dart';
@@ -38,12 +44,29 @@ class _NoorProgressScreenState extends State<NoorProgressScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ambientController;
   late final ProgressBackdropPainter _backdropPainter;
+  final AuthService _authService = AuthService();
+  final PrayerSyncService _syncService = PrayerSyncService();
+
   late DailyPrayerProgress _myProgress;
+  DailyPrayerProgress? _livePartnerProgress;
+  String _partnerTitle = "Partner's Progress";
+
+  StreamSubscription<User?>? _authSub;
+  StreamSubscription<DailyPrayerProgress>? _mySub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userSub;
+  StreamSubscription<DailyPrayerProgress>? _partnerSub;
+  String? _activePartnerUid;
+  String? _activeUid;
+
+  bool get _hasFirebase => Firebase.apps.isNotEmpty;
 
   @override
   void initState() {
     super.initState();
-    _myProgress = widget.initialMyProgress ?? DailyPrayerProgress.allOnTime();
+    _myProgress = widget.initialMyProgress ??
+        (_hasFirebase
+            ? DailyPrayerProgress.allPending()
+            : DailyPrayerProgress.allOnTime());
     _ambientController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 16),
@@ -51,6 +74,70 @@ class _NoorProgressScreenState extends State<NoorProgressScreen>
     _backdropPainter = ProgressBackdropPainter(
       ambientAnimation: _ambientController,
     );
+    _startFirestoreStreams();
+  }
+
+  void _startFirestoreStreams() {
+    if (!_hasFirebase) return;
+    _authSub = _authService.authStateChanges.listen((user) {
+      if (user == null) {
+        _activeUid = null;
+        _mySub?.cancel();
+        _userSub?.cancel();
+        _partnerSub?.cancel();
+        return;
+      }
+      if (_activeUid == user.uid) return;
+      _activeUid = user.uid;
+      _attachUserStreams(user.uid);
+    });
+  }
+
+  void _attachUserStreams(String uid) {
+    if (widget.initialMyProgress == null) {
+      _mySub?.cancel();
+      _mySub = _syncService.watchTodayProgress(uid).listen((liveProgress) {
+        if (!mounted) return;
+        setState(() => _myProgress = liveProgress);
+      }, onError: (_, _) {});
+    }
+
+    if (widget.partnerProgress == null) {
+      _userSub?.cancel();
+      _userSub = _authService.watchMyUserDoc()?.listen((userSnap) async {
+        final partnerUid = userSnap.data()?['partnerUid'] as String?;
+        if (partnerUid == null || partnerUid.isEmpty) {
+          await _partnerSub?.cancel();
+          _partnerSub = null;
+          _activePartnerUid = null;
+          if (!mounted) return;
+          setState(() {
+            _partnerTitle = "Partner's Progress (Not Paired)";
+            _livePartnerProgress = PrayerSyncService.progressFromMap(null);
+          });
+          return;
+        }
+
+        if (_activePartnerUid == partnerUid) return;
+        _activePartnerUid = partnerUid;
+
+        final partnerProfile = await _authService.getUserProfile(partnerUid);
+        final partnerName = (partnerProfile?['name'] as String?)?.trim();
+        if (mounted && partnerName != null && partnerName.isNotEmpty) {
+          setState(() => _partnerTitle = "$partnerName's Progress");
+        } else if (mounted) {
+          setState(() => _partnerTitle = "Partner's Progress");
+        }
+
+        await _partnerSub?.cancel();
+        _partnerSub = _syncService
+            .watchTodayProgress(partnerUid)
+            .listen((partnerProgress) {
+          if (!mounted) return;
+          setState(() => _livePartnerProgress = partnerProgress);
+        }, onError: (_, _) {});
+      }, onError: (_, _) {});
+    }
   }
 
   @override
@@ -67,6 +154,10 @@ class _NoorProgressScreenState extends State<NoorProgressScreen>
 
   @override
   void dispose() {
+    _authSub?.cancel();
+    _mySub?.cancel();
+    _userSub?.cancel();
+    _partnerSub?.cancel();
     _ambientController.dispose();
     super.dispose();
   }
@@ -77,12 +168,16 @@ class _NoorProgressScreenState extends State<NoorProgressScreen>
       _myProgress = _myProgress.withStatus(prayer, next);
     });
     widget.onMyPrayerChanged?.call(prayer, next);
+    _syncService.saveMyTodayProgress(progress: _myProgress);
   }
 
   @override
   Widget build(BuildContext context) {
-    final partner =
-        widget.partnerProgress ?? DailyPrayerProgress.partnerSample();
+    final partner = widget.partnerProgress ??
+        _livePartnerProgress ??
+        (_hasFirebase
+            ? DailyPrayerProgress.allPending()
+            : DailyPrayerProgress.partnerSample());
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
@@ -136,7 +231,7 @@ class _NoorProgressScreenState extends State<NoorProgressScreen>
                         ),
                         SizedBox(height: cardGap),
                         PrayerProgressCard(
-                          title: "Partner's Progress",
+                          title: _partnerTitle,
                           headerIcon: Icons.group,
                           progress: partner,
                         ),

@@ -1,8 +1,14 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import '../../../services/auth_service.dart';
+import '../../../services/prayer_sync_service.dart';
 
 import '../../calendar/screens/calendar_screen.dart';
 import '../../daily_prayer/screens/daily_prayer_screen.dart';
@@ -29,6 +35,9 @@ class NoorLevel3Screen extends StatefulWidget {
   const NoorLevel3Screen({
     super.key,
     this.includeDaroodTask = false,
+    this.headerTitle = 'Level 3: Tilawat',
+    this.cardTheme = LevelCardTheme.emerald,
+    this.quote = '“Recitation brings peace to the soul.”',
     this.initialTahajjudCompleted = false,
     this.initialQuranCompleted = false,
     this.initialDaroodCompleted = false,
@@ -41,6 +50,9 @@ class NoorLevel3Screen extends StatefulWidget {
   });
 
   final bool includeDaroodTask;
+  final String headerTitle;
+  final LevelCardTheme cardTheme;
+  final String quote;
   final bool initialTahajjudCompleted;
   final bool initialQuranCompleted;
   final bool initialDaroodCompleted;
@@ -59,9 +71,16 @@ class _NoorLevel3ScreenState extends State<NoorLevel3Screen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ambientController;
   late final Level2BackdropPainter _backdropPainter;
+  final AuthService _authService = AuthService();
+  final PrayerSyncService _syncService = PrayerSyncService();
+  StreamSubscription<User?>? _authSub;
+  StreamSubscription<Map<String, dynamic>?>? _logSub;
+  String? _activeUid;
   late bool _tahajjudCompleted;
   late bool _quranCompleted;
   late bool _daroodCompleted;
+
+  int get _resolvedLevel => widget.includeDaroodTask ? 4 : 3;
 
   @override
   void initState() {
@@ -77,6 +96,36 @@ class _NoorLevel3ScreenState extends State<NoorLevel3Screen>
       ambientAnimation: _ambientController,
       bottomVariant: LevelBackdropBottom.lakeAndFlowers,
     );
+    _startSync();
+  }
+
+  void _startSync() {
+    if (Firebase.apps.isEmpty) return;
+    _authSub = _authService.authStateChanges.listen((user) async {
+      if (user == null) {
+        _activeUid = null;
+        await _logSub?.cancel();
+        _logSub = null;
+        return;
+      }
+      if (_activeUid == user.uid) return;
+      _activeUid = user.uid;
+      await _logSub?.cancel();
+      _logSub = _syncService.watchTodayRawMap(user.uid).listen((data) {
+        if (!mounted || data == null) return;
+        setState(() {
+          if (!widget.initialTahajjudCompleted) {
+            _tahajjudCompleted = (data['tahajjud'] as bool?) ?? false;
+          }
+          if (!widget.initialQuranCompleted) {
+            _quranCompleted = (data['quran'] as bool?) ?? false;
+          }
+          if (!widget.initialDaroodCompleted) {
+            _daroodCompleted = (data['darood'] as bool?) ?? false;
+          }
+        });
+      }, onError: (_, _) {});
+    });
   }
 
   @override
@@ -93,6 +142,8 @@ class _NoorLevel3ScreenState extends State<NoorLevel3Screen>
 
   @override
   void dispose() {
+    _authSub?.cancel();
+    _logSub?.cancel();
     _ambientController.dispose();
     super.dispose();
   }
@@ -167,16 +218,31 @@ class _NoorLevel3ScreenState extends State<NoorLevel3Screen>
   void _toggleTahajjud() {
     setState(() => _tahajjudCompleted = !_tahajjudCompleted);
     widget.onTahajjudDoneChanged?.call(_tahajjudCompleted);
+    _syncService.saveTaskStatus(
+      taskKey: 'tahajjud',
+      isDone: _tahajjudCompleted,
+      level: _resolvedLevel,
+    );
   }
 
   void _toggleQuran() {
     setState(() => _quranCompleted = !_quranCompleted);
     widget.onQuranDoneChanged?.call(_quranCompleted);
+    _syncService.saveTaskStatus(
+      taskKey: 'quran',
+      isDone: _quranCompleted,
+      level: _resolvedLevel,
+    );
   }
 
   void _toggleDarood() {
     setState(() => _daroodCompleted = !_daroodCompleted);
     widget.onDaroodDoneChanged?.call(_daroodCompleted);
+    _syncService.saveTaskStatus(
+      taskKey: 'darood',
+      isDone: _daroodCompleted,
+      level: _resolvedLevel,
+    );
   }
 
   @override
@@ -247,17 +313,20 @@ class _NoorLevel3ScreenState extends State<NoorLevel3Screen>
                         SizedBox(height: cardTopGap),
                         _EmeraldArchMainCard(
                           archRise: archRise,
+                          theme: widget.cardTheme,
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               SizedBox(height: archRise * 0.34),
-                              const Icon(
+                              Icon(
                                 Icons.calendar_month_rounded,
                                 color: Colors.white,
                                 size: 34,
                                 shadows: [
                                   Shadow(
-                                    color: Color(0xAA78FFA8),
+                                    color: widget.cardTheme == LevelCardTheme.gold
+                                        ? const Color(0xAAFFD54F)
+                                        : const Color(0xAA78FFA8),
                                     blurRadius: 12,
                                   ),
                                 ],
@@ -266,7 +335,7 @@ class _NoorLevel3ScreenState extends State<NoorLevel3Screen>
                               FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Text(
-                                  'Level 3: Tilawat',
+                                  widget.headerTitle,
                                   maxLines: 1,
                                   style: TextStyle(
                                     fontFamily: 'serif',
@@ -274,9 +343,12 @@ class _NoorLevel3ScreenState extends State<NoorLevel3Screen>
                                     fontSize: titleSize,
                                     fontWeight: FontWeight.w700,
                                     letterSpacing: 0.2,
-                                    shadows: const [
+                                    shadows: [
                                       Shadow(
-                                        color: Color(0x8842FF7A),
+                                        color: widget.cardTheme ==
+                                                LevelCardTheme.gold
+                                            ? const Color(0x88FFC107)
+                                            : const Color(0x8842FF7A),
                                         blurRadius: 12,
                                       ),
                                     ],
@@ -284,7 +356,10 @@ class _NoorLevel3ScreenState extends State<NoorLevel3Screen>
                                 ),
                               ),
                               const SizedBox(height: 10),
-                              const _EmeraldDaysPill(daysLabel: '30 Days'),
+                              _EmeraldDaysPill(
+                                daysLabel: '30 Days',
+                                theme: widget.cardTheme,
+                              ),
                               const SizedBox(height: 16),
 
                               // 1. Five Daily Prayer Fields -> Level 1 Daily Task Form.
@@ -312,10 +387,13 @@ class _NoorLevel3ScreenState extends State<NoorLevel3Screen>
                               LevelActionTaskCard(
                                 key: const Key('level3_quran_card'),
                                 isHighlighted: true,
-                                highlightTheme: LevelCardTheme.emerald,
+                                highlightTheme: widget.cardTheme,
                                 leading: const Task3QuranRehalPainter(size: 52),
                                 eyebrow: 'Quran',
-                                eyebrowColor: const Color(0xFF8CFFAE),
+                                eyebrowColor: widget.cardTheme ==
+                                        LevelCardTheme.gold
+                                    ? const Color(0xFFFFE082)
+                                    : const Color(0xFF8CFFAE),
                                 title: 'Recite 1 page\nof Quran daily',
                                 isCompleted: _quranCompleted,
                                 doneButtonKey:
@@ -332,7 +410,9 @@ class _NoorLevel3ScreenState extends State<NoorLevel3Screen>
                                 // 4. Darood task ("Morning/Evening Azkar and 100 Durood").
                                 LevelActionTaskCard(
                                   key: const Key('level3_darood_card'),
-                                  isHighlighted: false,
+                                  isHighlighted: widget.cardTheme ==
+                                      LevelCardTheme.gold,
+                                  highlightTheme: widget.cardTheme,
                                   leading:
                                       const TaskDaroodTasbihPainter(size: 52),
                                   eyebrow: 'Darood',
@@ -352,8 +432,8 @@ class _NoorLevel3ScreenState extends State<NoorLevel3Screen>
                           ),
                         ),
                         const SizedBox(height: 14),
-                        const LevelQuoteFooter(
-                          quote: '“Recitation brings peace to the soul.”',
+                        LevelQuoteFooter(
+                          quote: widget.quote,
                         ),
                       ],
                     ),
@@ -406,10 +486,12 @@ class _GlassIconButton extends StatelessWidget {
 class _EmeraldArchMainCard extends StatelessWidget {
   const _EmeraldArchMainCard({
     required this.archRise,
+    required this.theme,
     required this.child,
   });
 
   final double archRise;
+  final LevelCardTheme theme;
   final Widget child;
 
   @override
@@ -424,7 +506,7 @@ class _EmeraldArchMainCard extends StatelessWidget {
               child: CustomPaint(
                 painter: Level2ArchCardPainter(
                   archRise: archRise,
-                  theme: LevelCardTheme.emerald,
+                  theme: theme,
                 ),
               ),
             ),
@@ -435,7 +517,7 @@ class _EmeraldArchMainCard extends StatelessWidget {
             child: CustomPaint(
               painter: Level2ArchCardPainter(
                 archRise: archRise,
-                theme: LevelCardTheme.emerald,
+                theme: theme,
               ),
             ),
           ),
@@ -450,12 +532,18 @@ class _EmeraldArchMainCard extends StatelessWidget {
 }
 
 class _EmeraldDaysPill extends StatelessWidget {
-  const _EmeraldDaysPill({required this.daysLabel});
+  const _EmeraldDaysPill({
+    required this.daysLabel,
+    required this.theme,
+  });
 
   final String daysLabel;
+  final LevelCardTheme theme;
 
   @override
   Widget build(BuildContext context) {
+    final isGold = theme == LevelCardTheme.gold;
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: Row(
@@ -463,12 +551,11 @@ class _EmeraldDaysPill extends StatelessWidget {
           Expanded(
             child: Container(
               height: 1,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  colors: [
-                    Color(0x00A8FFCC),
-                    Color(0x99C8FFE0),
-                  ],
+                  colors: isGold
+                      ? const [Color(0x00FFD54F), Color(0x99FFE082)]
+                      : const [Color(0x00A8FFCC), Color(0x99C8FFE0)],
                 ),
               ),
             ),
@@ -478,21 +565,24 @@ class _EmeraldDaysPill extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(20),
-              gradient: const LinearGradient(
+              gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [
-                  Color(0xAA165C3E),
-                  Color(0xAA0C3028),
-                ],
+                colors: isGold
+                    ? const [Color(0xAA755010), Color(0xAA3D2608)]
+                    : const [Color(0xAA165C3E), Color(0xAA0C3028)],
               ),
               border: Border.all(
-                color: const Color(0xBB7EFFAA),
+                color: isGold
+                    ? const Color(0xBBFFD54F)
+                    : const Color(0xBB7EFFAA),
                 width: 1.1,
               ),
-              boxShadow: const [
+              boxShadow: [
                 BoxShadow(
-                  color: Color(0x5534F575),
+                  color: isGold
+                      ? const Color(0x55FFC107)
+                      : const Color(0x5534F575),
                   blurRadius: 10,
                 ),
               ],
@@ -500,9 +590,11 @@ class _EmeraldDaysPill extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
+                Icon(
                   Icons.calendar_month_outlined,
-                  color: Color(0xFFE6FFF0),
+                  color: isGold
+                      ? const Color(0xFFFFF4C2)
+                      : const Color(0xFFE6FFF0),
                   size: 16,
                 ),
                 const SizedBox(width: 6),
@@ -522,12 +614,11 @@ class _EmeraldDaysPill extends StatelessWidget {
           Expanded(
             child: Container(
               height: 1,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  colors: [
-                    Color(0x99C8FFE0),
-                    Color(0x00A8FFCC),
-                  ],
+                  colors: isGold
+                      ? const [Color(0x99FFE082), Color(0x00FFD54F)]
+                      : const [Color(0x99C8FFE0), Color(0x00A8FFCC)],
                 ),
               ),
             ),

@@ -183,9 +183,13 @@ class _NoorSignUpScreenState extends State<NoorSignUpScreen> {
               builder: (context, constraints) {
                 final w = constraints.maxWidth;
                 final h = constraints.maxHeight;
-                final topGap = math.max(h * 0.340, 200.0);
+                final isCompact = h < 820;
+                final topGap = (h * 0.14).clamp(24.0, 125.0);
+                final bottomGap = (h * 0.025).clamp(12.0, 24.0);
                 final horizontalMargin = math.max(w * 0.068, (w - 440) * 0.5);
-                final fieldGap = (h * 0.012).clamp(8.0, 12.0);
+                final fieldGap = (h * 0.010).clamp(6.0, 10.0);
+                final fieldHeight = (h * 0.058).clamp(40.0, 46.0);
+                final buttonHeight = (h * 0.062).clamp(44.0, 50.0);
 
                 return SingleChildScrollView(
                   physics: const ClampingScrollPhysics(),
@@ -193,28 +197,30 @@ class _NoorSignUpScreenState extends State<NoorSignUpScreen> {
                     left: horizontalMargin,
                     right: horizontalMargin,
                     top: topGap,
-                    bottom: math.max(h * 0.065, 24.0),
+                    bottom: bottomGap,
                   ),
                   child: CosmicGlassCard(
                     padding: EdgeInsets.symmetric(
                       horizontal: (w * 0.052).clamp(16.0, 24.0),
-                      vertical: (h * 0.026).clamp(18.0, 26.0),
+                      vertical: (h * 0.020).clamp(12.0, 20.0),
                     ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const CosmicAuthHeader(
+                        CosmicAuthHeader(
                           title: 'Sign Up',
                           subtitle:
                               'Join Noor and stay accountable\non your Islamic journey',
+                          compact: isCompact,
                         ),
-                        SizedBox(height: fieldGap + 4),
+                        SizedBox(height: fieldGap + 2),
                         CosmicTextField(
                           controller: _fullNameController,
                           hintText: 'Full Name',
                           prefixIcon: Icons.person,
                           keyboardType: TextInputType.name,
+                          height: fieldHeight,
                         ),
                         SizedBox(height: fieldGap),
                         CosmicTextField(
@@ -222,6 +228,7 @@ class _NoorSignUpScreenState extends State<NoorSignUpScreen> {
                           hintText: 'Email Address',
                           prefixIcon: Icons.mail_outline_rounded,
                           keyboardType: TextInputType.emailAddress,
+                          height: fieldHeight,
                         ),
                         SizedBox(height: fieldGap),
                         CosmicTextField(
@@ -229,6 +236,7 @@ class _NoorSignUpScreenState extends State<NoorSignUpScreen> {
                           hintText: 'Password',
                           prefixIcon: Icons.lock,
                           isPassword: true,
+                          height: fieldHeight,
                         ),
                         SizedBox(height: fieldGap),
                         CosmicTextField(
@@ -236,8 +244,9 @@ class _NoorSignUpScreenState extends State<NoorSignUpScreen> {
                           hintText: 'Confirm Password',
                           prefixIcon: Icons.lock,
                           isPassword: true,
+                          height: fieldHeight,
                         ),
-                        SizedBox(height: fieldGap + 4),
+                        SizedBox(height: fieldGap + 2),
                         // Disable the button and show a spinner while Firebase processes.
                         Stack(
                           alignment: Alignment.center,
@@ -249,6 +258,7 @@ class _NoorSignUpScreenState extends State<NoorSignUpScreen> {
                                 child: CosmicGlowButton(
                                   label: 'Create Account',
                                   onPressed: _handleSubmit,
+                                  height: buttonHeight,
                                 ),
                               ),
                             ),
@@ -271,12 +281,14 @@ class _NoorSignUpScreenState extends State<NoorSignUpScreen> {
                           hintText: "Enter Partner's Invite Code",
                           prefixIcon: Icons.link_rounded,
                           textInputAction: TextInputAction.done,
+                          height: fieldHeight,
                         ),
                         SizedBox(height: fieldGap + 2),
                         CosmicAuthFooter(
                           prompt: 'Already have an account?',
                           actionLabel: 'Login',
                           onActionTap: _handleLoginTap,
+                          compact: isCompact,
                         ),
                       ],
                     ),

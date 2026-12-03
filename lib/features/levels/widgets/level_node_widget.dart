@@ -15,14 +15,18 @@ class LevelNodeWidget extends StatelessWidget {
     required this.level,
     required this.radius,
     required this.isActive,
+    this.isUnlocked = false,
     required this.pulseAnimation,
+    this.stars = 0,
     this.onTap,
   });
 
   final int level;
   final double radius;
   final bool isActive;
+  final bool isUnlocked;
   final Animation<double> pulseAnimation;
+  final int stars;
   final VoidCallback? onTap;
 
   @override
@@ -40,38 +44,51 @@ class LevelNodeWidget extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              width: orbDiameter,
-              height: orbDiameter,
-              child: CustomPaint(
-                painter: _LevelOrbPainter(
-                  isActive: isActive,
-                  pulseAnimation: pulseAnimation,
+            Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                Positioned(
+                  top: -(radius * 0.56),
+                  child: _LevelStarsArc(
+                    earnedStars: stars.clamp(0, 3),
+                    radius: radius,
+                  ),
                 ),
-                child: Center(
-                  child: isActive
-                      ? Text(
-                          '$level',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: (radius * 0.92).clamp(24.0, 44.0),
-                            fontWeight: FontWeight.w700,
-                            height: 1.0,
-                            shadows: const [
-                              Shadow(
-                                color: Color(0xAAFFFFFF),
-                                blurRadius: 12,
+                SizedBox(
+                  width: orbDiameter,
+                  height: orbDiameter,
+                  child: CustomPaint(
+                    painter: _LevelOrbPainter(
+                      isActive: isActive,
+                      pulseAnimation: pulseAnimation,
+                    ),
+                    child: Center(
+                      child: (isActive || isUnlocked)
+                          ? Text(
+                              '$level',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: (radius * 0.92).clamp(24.0, 44.0),
+                                fontWeight: FontWeight.w700,
+                                height: 1.0,
+                                shadows: const [
+                                  Shadow(
+                                    color: Color(0xAAFFFFFF),
+                                    blurRadius: 12,
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
-                        )
-                      : Icon(
-                          Icons.lock,
-                          color: const Color(0xEFE8DAFF),
-                          size: (radius * 0.62).clamp(18.0, 28.0),
-                        ),
+                            )
+                          : Icon(
+                              Icons.lock,
+                              color: const Color(0xEFE8DAFF),
+                              size: (radius * 0.62).clamp(18.0, 28.0),
+                            ),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
             Transform.translate(
               offset: Offset(0, -radius * 0.20),
@@ -117,6 +134,62 @@ class LevelNodeWidget extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _LevelStarsArc extends StatelessWidget {
+  const _LevelStarsArc({
+    required this.earnedStars,
+    required this.radius,
+  });
+
+  final int earnedStars;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final sideSize = (radius * 0.50).clamp(16.0, 24.0);
+    final centerSize = (radius * 0.60).clamp(20.0, 28.0);
+
+    Widget buildStar(int index, double size, double angle, double dy) {
+      final isEarned = index < earnedStars;
+      return Transform.translate(
+        offset: Offset(0, dy),
+        child: Transform.rotate(
+          angle: angle,
+          child: Icon(
+            isEarned ? Icons.star_rounded : Icons.star_outline_rounded,
+            size: size,
+            color: isEarned
+                ? const Color(0xFFFFD54F)
+                : const Color(0x77E8DAFF),
+            shadows: isEarned
+                ? const [
+                    Shadow(
+                      color: Color(0xDDFFB300),
+                      blurRadius: 12,
+                    ),
+                    Shadow(
+                      color: Color(0x66FFFFFF),
+                      blurRadius: 4,
+                    ),
+                  ]
+                : null,
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        buildStar(0, sideSize, -0.22, 3),
+        SizedBox(width: radius * 0.06),
+        buildStar(1, centerSize, 0.0, -3),
+        SizedBox(width: radius * 0.06),
+        buildStar(2, sideSize, 0.22, 3),
+      ],
     );
   }
 }

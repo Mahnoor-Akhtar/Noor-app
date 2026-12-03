@@ -1,0 +1,36 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId} {
+      // Signed-in users can read profiles (needed for invite-code lookup and partner info).
+      allow read: if request.auth != null;
+
+      // Users can create their own profile.
+      allow create: if request.auth != null && request.auth.uid == userId;
+
+      // Users can update their own profile, link an unpaired partner, or sync level resets with their paired partner.
+      allow update: if request.auth != null && (
+        request.auth.uid == userId ||
+        resource.data.partnerUid == request.auth.uid ||
+        resource.data.partnerUid == null
+      );
+    }
+
+    match /daily_logs/{logId} {
+      // Only the user or their paired partner can read daily logs (including listening before a doc exists).
+      allow read: if request.auth != null && (
+        logId.matches('^' + request.auth.uid + '_.*') ||
+        (resource != null && resource.data.uid == request.auth.uid) ||
+        (
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.partnerUid != null &&
+          logId.matches('^' + get(/databases/$(database)/documents/users/$(request.auth.uid)).data.partnerUid + '_.*')
+        )
+      );
+
+      // Users can only create/update their own daily_logs documents.
+      allow create, update: if request.auth != null &&
+        logId.matches('^' + request.auth.uid + '_.*') &&
+        request.resource.data.uid == request.auth.uid;
+    }
+  }
+}

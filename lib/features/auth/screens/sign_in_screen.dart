@@ -158,9 +158,13 @@ class _NoorSignInScreenState extends State<NoorSignInScreen> {
               builder: (context, constraints) {
                 final w = constraints.maxWidth;
                 final h = constraints.maxHeight;
-                final topGap = math.max(h * 0.345, 200.0);
+                final isCompact = h < 760;
+                final topGap = (h * 0.28).clamp(110.0, 240.0);
+                final bottomGap = (h * 0.03).clamp(16.0, 28.0);
                 final horizontalMargin = math.max(w * 0.068, (w - 440) * 0.5);
-                final fieldGap = (h * 0.022).clamp(14.0, 20.0);
+                final fieldGap = (h * 0.018).clamp(10.0, 16.0);
+                final fieldHeight = (h * 0.062).clamp(44.0, 50.0);
+                final buttonHeight = (h * 0.066).clamp(46.0, 52.0);
 
                 return SingleChildScrollView(
                   physics: const ClampingScrollPhysics(),
@@ -168,27 +172,29 @@ class _NoorSignInScreenState extends State<NoorSignInScreen> {
                     left: horizontalMargin,
                     right: horizontalMargin,
                     top: topGap,
-                    bottom: math.max(h * 0.085, 28.0),
+                    bottom: bottomGap,
                   ),
                   child: CosmicGlassCard(
                     padding: EdgeInsets.symmetric(
                       horizontal: (w * 0.052).clamp(16.0, 24.0),
-                      vertical: (h * 0.036).clamp(24.0, 34.0),
+                      vertical: (h * 0.028).clamp(18.0, 28.0),
                     ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const CosmicAuthHeader(
+                        CosmicAuthHeader(
                           title: 'Welcome Back',
                           subtitle: 'Login to continue your journey',
+                          compact: isCompact,
                         ),
-                        SizedBox(height: fieldGap + 6),
+                        SizedBox(height: fieldGap + 4),
                         CosmicTextField(
                           controller: _emailController,
                           hintText: 'Email Address',
                           prefixIcon: Icons.mail_outline_rounded,
                           keyboardType: TextInputType.emailAddress,
+                          height: fieldHeight,
                         ),
                         SizedBox(height: fieldGap),
                         CosmicTextField(
@@ -197,8 +203,9 @@ class _NoorSignInScreenState extends State<NoorSignInScreen> {
                           prefixIcon: Icons.lock,
                           isPassword: true,
                           textInputAction: TextInputAction.done,
+                          height: fieldHeight,
                         ),
-                        SizedBox(height: fieldGap + 8),
+                        SizedBox(height: fieldGap + 6),
                         // Disable the button and show a spinner while Firebase processes.
                         Stack(
                           alignment: Alignment.center,
@@ -210,6 +217,7 @@ class _NoorSignInScreenState extends State<NoorSignInScreen> {
                                 child: CosmicGlowButton(
                                   label: 'Login',
                                   onPressed: _handleSubmit,
+                                  height: buttonHeight,
                                 ),
                               ),
                             ),
@@ -226,11 +234,12 @@ class _NoorSignInScreenState extends State<NoorSignInScreen> {
                               ),
                           ],
                         ),
-                        SizedBox(height: fieldGap + 8),
+                        SizedBox(height: fieldGap + 6),
                         CosmicAuthFooter(
                           prompt: "Don't have an account?",
                           actionLabel: 'Sign Up',
                           onActionTap: _handleSignUpTap,
+                          compact: isCompact,
                         ),
                       ],
                     ),

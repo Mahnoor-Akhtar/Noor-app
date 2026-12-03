@@ -1,8 +1,13 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../services/auth_service.dart';
+import '../../../services/prayer_sync_service.dart';
 import '../../auth/widgets/cosmic_glass_card.dart';
 import '../../progress/models/prayer_progress.dart';
 import '../painters/daily_prayer_backdrop_painter.dart';
@@ -47,8 +52,18 @@ class _NoorDailyPrayerScreenState extends State<NoorDailyPrayerScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ambientController;
   late final DailyPrayerBackdropPainter _backdropPainter;
+  final PrayerSyncService _syncService = PrayerSyncService();
+  final AuthService _authService = AuthService();
+
+  StreamSubscription<User?>? _authSub;
+  StreamSubscription<({DailyPrayerProgress progress, bool isTravel})>? _logSub;
+  String? _activeUid;
+
   late bool _safarMode;
+  late int _basePendingQaza;
   late DailyPrayerProgress _progress;
+
+  bool get _hasFirebase => Firebase.apps.isNotEmpty;
 
   static const DailyPrayerProgress _defaultFormProgress = DailyPrayerProgress(
     statuses: {
@@ -63,8 +78,10 @@ class _NoorDailyPrayerScreenState extends State<NoorDailyPrayerScreen>
   @override
   void initState() {
     super.initState();
-    _safarMode = widget.initialSafarMode;
-    _progress = widget.initialProgress ?? _defaultFormProgress;
+    _safarMode = _hasFirebase ? false : widget.initialSafarMode;
+    _basePendingQaza = _hasFirebase ? 0 : widget.basePendingQaza;
+    _progress = widget.initialProgress ??
+        (_hasFirebase ? DailyPrayerProgress.allPending() : _defaultFormProgress);
     _ambientController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 16),
@@ -72,6 +89,42 @@ class _NoorDailyPrayerScreenState extends State<NoorDailyPrayerScreen>
     _backdropPainter = DailyPrayerBackdropPainter(
       ambientAnimation: _ambientController,
     );
+    _startFirestoreSync();
+  }
+
+  void _startFirestoreSync() {
+    if (!_hasFirebase || widget.initialProgress != null) return;
+    _authSub = _authService.authStateChanges.listen((user) async {
+      if (user == null) {
+        _activeUid = null;
+        await _logSub?.cancel();
+        _logSub = null;
+        return;
+      }
+      if (_activeUid == user.uid) return;
+      _activeUid = user.uid;
+
+      try {
+        final priorQaza = await _syncService.getPriorQazaCountInLevel(
+          user.uid,
+          level: widget.level,
+        );
+        if (mounted) {
+          setState(() => _basePendingQaza = priorQaza);
+        }
+      } catch (_) {
+        // Keep 0 if offline.
+      }
+
+      await _logSub?.cancel();
+      _logSub = _syncService.watchTodayLog(user.uid).listen((record) {
+        if (!mounted) return;
+        setState(() {
+          _progress = record.progress;
+          _safarMode = record.isTravel;
+        });
+      }, onError: (_, _) {});
+    });
   }
 
   @override
@@ -88,20 +141,110 @@ class _NoorDailyPrayerScreenState extends State<NoorDailyPrayerScreen>
 
   @override
   void dispose() {
+    _authSub?.cancel();
+    _logSub?.cancel();
     _ambientController.dispose();
     super.dispose();
   }
 
-  int get _pendingQazaCount {
+  int get _rawPendingQazaCount {
     final missedToday = PrayerName.values
         .where((p) => _progress.statusOf(p) == PrayerStatus.missed)
         .length;
-    return (widget.basePendingQaza + missedToday).clamp(0, widget.maxPendingQaza);
+    return _basePendingQaza + missedToday;
+  }
+
+  int get _pendingQazaCount =>
+      _rawPendingQazaCount.clamp(0, widget.maxPendingQaza);
+
+  Future<void> _persistToFirestore({bool checkStreakBreak = false}) async {
+    if (!_hasFirebase) return;
+    if (!_syncService.isAvailable) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Not signed in. Please Sign Out and Login again.',
+              style: TextStyle(color: Colors.white),
+            ),
+            backgroundColor: Color(0xFF7A1238),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      return;
+    }
+    try {
+      await _syncService.saveMyTodayProgress(
+        progress: _progress,
+        isTravel: _safarMode,
+        pendingQazaCount: _pendingQazaCount,
+        level: widget.level,
+      );
+
+      if (checkStreakBreak) {
+        final hasMissedOutsideSafar = !_safarMode &&
+            PrayerName.values
+                .any((p) => _progress.statusOf(p) == PrayerStatus.missed);
+        final exceededQazaLimit = _rawPendingQazaCount > widget.maxPendingQaza;
+
+        if (hasMissedOutsideSafar || exceededQazaLimit) {
+          await _syncService.resetPairToLevel1();
+          if (!mounted) return;
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                content: Text(
+                  exceededQazaLimit
+                      ? 'Qaza limit (10) exceeded! Streak reset to Level 1.'
+                      : 'Prayer missed without Safar Mode! Streak reset to Level 1.',
+                  style: const TextStyle(color: Colors.white),
+                ),
+                backgroundColor: const Color(0xFF7A1238),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          return;
+        }
+      }
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Saved to database',
+              style: TextStyle(color: Colors.white),
+            ),
+            duration: Duration(milliseconds: 900),
+            backgroundColor: Color(0xFF3E1478),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              AuthService.getErrorMessage(e),
+              style: const TextStyle(color: Colors.white),
+            ),
+            backgroundColor: const Color(0xFF7A1238),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    }
   }
 
   void _toggleSafarMode() {
     setState(() => _safarMode = !_safarMode);
     widget.onSafarModeChanged?.call(_safarMode);
+    _persistToFirestore();
   }
 
   void _selectStatus(PrayerName prayer, PrayerStatus status) {
@@ -111,6 +254,7 @@ class _NoorDailyPrayerScreenState extends State<NoorDailyPrayerScreen>
       _progress = _progress.withStatus(prayer, next);
     });
     widget.onPrayerStatusChanged?.call(prayer, next);
+    _persistToFirestore(checkStreakBreak: next == PrayerStatus.missed);
   }
 
   void _handleBack() {

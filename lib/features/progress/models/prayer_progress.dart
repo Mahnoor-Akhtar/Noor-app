@@ -38,6 +38,19 @@ class DailyPrayerProgress {
     required this.statuses,
   });
 
+  /// Empty all-pending state used before Firestore data is logged for today.
+  factory DailyPrayerProgress.allPending() {
+    return const DailyPrayerProgress(
+      statuses: {
+        PrayerName.fajr: PrayerStatus.pending,
+        PrayerName.zuhr: PrayerStatus.pending,
+        PrayerName.asr: PrayerStatus.pending,
+        PrayerName.maghrib: PrayerStatus.pending,
+        PrayerName.isha: PrayerStatus.pending,
+      },
+    );
+  }
+
   /// Default "My Progress" state matching `Progress.png` (all 5 on time).
   factory DailyPrayerProgress.allOnTime() {
     return const DailyPrayerProgress(

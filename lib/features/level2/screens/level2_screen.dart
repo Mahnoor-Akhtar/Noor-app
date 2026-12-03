@@ -1,8 +1,14 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import '../../../services/auth_service.dart';
+import '../../../services/prayer_sync_service.dart';
 
 import '../../calendar/screens/calendar_screen.dart';
 import '../../daily_prayer/screens/daily_prayer_screen.dart';
@@ -43,6 +49,11 @@ class _NoorLevel2ScreenState extends State<NoorLevel2Screen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ambientController;
   late final Level2BackdropPainter _backdropPainter;
+  final AuthService _authService = AuthService();
+  final PrayerSyncService _syncService = PrayerSyncService();
+  StreamSubscription<User?>? _authSub;
+  StreamSubscription<Map<String, dynamic>?>? _logSub;
+  String? _activeUid;
   late bool _tahajjudCompleted;
 
   @override
@@ -56,6 +67,29 @@ class _NoorLevel2ScreenState extends State<NoorLevel2Screen>
     _backdropPainter = Level2BackdropPainter(
       ambientAnimation: _ambientController,
     );
+    _startSync();
+  }
+
+  void _startSync() {
+    if (Firebase.apps.isEmpty || widget.initialTahajjudCompleted) return;
+    _authSub = _authService.authStateChanges.listen((user) async {
+      if (user == null) {
+        _activeUid = null;
+        await _logSub?.cancel();
+        _logSub = null;
+        return;
+      }
+      if (_activeUid == user.uid) return;
+      _activeUid = user.uid;
+      await _logSub?.cancel();
+      _logSub = _syncService.watchTodayRawMap(user.uid).listen((data) {
+        if (!mounted || data == null) return;
+        final val = (data['tahajjud'] as bool?) ?? false;
+        if (val != _tahajjudCompleted) {
+          setState(() => _tahajjudCompleted = val);
+        }
+      }, onError: (_, _) {});
+    });
   }
 
   @override
@@ -72,6 +106,8 @@ class _NoorLevel2ScreenState extends State<NoorLevel2Screen>
 
   @override
   void dispose() {
+    _authSub?.cancel();
+    _logSub?.cancel();
     _ambientController.dispose();
     super.dispose();
   }
@@ -148,6 +184,11 @@ class _NoorLevel2ScreenState extends State<NoorLevel2Screen>
       _tahajjudCompleted = !_tahajjudCompleted;
     });
     widget.onTahajjudDoneChanged?.call(_tahajjudCompleted);
+    _syncService.saveTaskStatus(
+      taskKey: 'tahajjud',
+      isDone: _tahajjudCompleted,
+      level: 2,
+    );
   }
 
   @override

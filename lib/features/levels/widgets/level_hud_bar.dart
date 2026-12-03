@@ -105,120 +105,18 @@ class _CircularAvatarButton extends StatelessWidget {
             onTap: onTap ?? () {},
             customBorder: const CircleBorder(),
             splashColor: const Color(0x33FFFFFF),
-            child: const CustomPaint(
-              painter: _AvatarPortraitPainter(),
-              child: SizedBox.expand(),
+            child: Ink.image(
+              image: const AssetImage('assets/image.png'),
+              fit: BoxFit.cover,
+              width: 42,
+              height: 42,
+              onImageError: (_, _) {},
             ),
           ),
         ),
       ),
     );
   }
-}
-
-/// Stylized cosmic portrait avatar so the top-right profile circle renders
-/// a crisp illustrated avatar picture without relying on network images.
-class _AvatarPortraitPainter extends CustomPainter {
-  const _AvatarPortraitPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    final center = Offset(w * 0.5, h * 0.5);
-
-    // Warm violet-to-twilight cosmic background inside avatar circle.
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = ui.Gradient.radial(
-          Offset(w * 0.5, h * 0.35),
-          w * 0.65,
-          const [
-            Color(0xFFD178FF),
-            Color(0xFF7D24DB),
-            Color(0xFF2B0759),
-          ],
-          const [0.0, 0.55, 1.0],
-        ),
-    );
-
-    // Subtle stars in avatar backdrop.
-    final starPaint = Paint()..color = const Color(0xAAFFF0FF);
-    canvas.drawCircle(Offset(w * 0.22, h * 0.24), 1.2, starPaint);
-    canvas.drawCircle(Offset(w * 0.78, h * 0.22), 1.4, starPaint);
-
-    // Shoulders / robe.
-    final shoulders = Path()
-      ..moveTo(w * 0.12, h * 1.05)
-      ..quadraticBezierTo(w * 0.22, h * 0.68, w * 0.50, h * 0.68)
-      ..quadraticBezierTo(w * 0.78, h * 0.68, w * 0.88, h * 1.05)
-      ..close();
-    canvas.drawPath(
-      shoulders,
-      Paint()
-        ..shader = ui.Gradient.linear(
-          Offset(w * 0.5, h * 0.68),
-          Offset(w * 0.5, h),
-          const [Color(0xFF531B99), Color(0xFF230748)],
-        ),
-    );
-
-    // Collar trim.
-    canvas.drawPath(
-      Path()
-        ..moveTo(w * 0.37, h * 0.70)
-        ..quadraticBezierTo(w * 0.50, h * 0.80, w * 0.63, h * 0.70),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6
-        ..color = const Color(0xFFFFD885),
-    );
-
-    // Head & face.
-    final headCenter = Offset(center.dx, h * 0.45);
-    canvas.drawOval(
-      Rect.fromCenter(center: headCenter, width: w * 0.36, height: h * 0.39),
-      Paint()
-        ..shader = ui.Gradient.radial(
-          headCenter - Offset(w * 0.04, h * 0.05),
-          w * 0.24,
-          const [Color(0xFFFFE0C8), Color(0xFFE5AE8C)],
-        ),
-    );
-
-    // Hair / cap silhouette.
-    final hair = Path()
-      ..moveTo(w * 0.31, h * 0.42)
-      ..cubicTo(w * 0.30, h * 0.22, w * 0.70, h * 0.22, w * 0.69, h * 0.42)
-      ..quadraticBezierTo(w * 0.60, h * 0.31, w * 0.50, h * 0.32)
-      ..quadraticBezierTo(w * 0.40, h * 0.31, w * 0.31, h * 0.42)
-      ..close();
-    canvas.drawPath(hair, Paint()..color = const Color(0xFF1F0A38));
-
-    // Friendly eyes & subtle smile.
-    final featurePaint = Paint()..color = const Color(0xFF2D0E4E);
-    canvas.drawCircle(Offset(w * 0.43, h * 0.45), 1.4, featurePaint);
-    canvas.drawCircle(Offset(w * 0.57, h * 0.45), 1.4, featurePaint);
-    canvas.drawArc(
-      Rect.fromCenter(
-        center: Offset(w * 0.50, h * 0.51),
-        width: w * 0.12,
-        height: h * 0.06,
-      ),
-      0.15,
-      2.84,
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
-        ..strokeCap = StrokeCap.round
-        ..color = const Color(0xFF9C544B),
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _AvatarPortraitPainter oldDelegate) => false;
 }
 
 class _GlassHudPill extends StatelessWidget {

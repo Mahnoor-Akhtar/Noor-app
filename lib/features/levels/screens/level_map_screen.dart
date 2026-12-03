@@ -1,8 +1,15 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../services/auth_service.dart';
+import '../../../services/prayer_sync_service.dart';
+import '../../../services/streak_logic_service.dart';
+import '../../auth/screens/sign_in_screen.dart';
 import '../../calendar/screens/calendar_screen.dart';
 import '../../daily_prayer/screens/daily_prayer_screen.dart';
 import '../../level2/screens/level2_screen.dart';
@@ -32,6 +39,7 @@ class NoorLevelMapScreen extends StatefulWidget {
     this.userName = 'Rafiq',
     this.points = 125,
     this.activeLevel = 1,
+    this.levelStars,
     this.onLevelTap,
     this.onChestTap,
     this.onProfileTap,
@@ -42,6 +50,7 @@ class NoorLevelMapScreen extends StatefulWidget {
   final String userName;
   final int points;
   final int activeLevel;
+  final Map<int, int>? levelStars;
   final ValueChanged<int>? onLevelTap;
   final VoidCallback? onChestTap;
   final VoidCallback? onProfileTap;
@@ -57,6 +66,15 @@ class _NoorLevelMapScreenState extends State<NoorLevelMapScreen>
   late final AnimationController _ambientController;
   late final ScrollController _scrollController;
   late final ValueNotifier<double> _proximityNotifier;
+  final AuthService _authService = AuthService();
+  final PrayerSyncService _syncService = PrayerSyncService();
+
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userSub;
+  StreamSubscription<Map<String, Map<String, dynamic>>>? _logsSub;
+  late int _currentActiveLevel;
+  late Map<int, int> _levelStars;
+  late int _currentPoints;
+  Map<String, Map<String, dynamic>> _userLogs = const {};
 
   bool _hasPositionedAtStart = false;
   double? _cachedHorizonHeight;
@@ -68,12 +86,122 @@ class _NoorLevelMapScreenState extends State<NoorLevelMapScreen>
   @override
   void initState() {
     super.initState();
+    _currentActiveLevel = widget.activeLevel;
+    _levelStars = widget.levelStars ?? const {};
+    _currentPoints = Firebase.apps.isNotEmpty ? 0 : widget.points;
     _scrollController = ScrollController()..addListener(_handleScroll);
     _proximityNotifier = ValueNotifier<double>(0.0);
     _ambientController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 16),
     );
+    _listenToLevelProgress();
+  }
+
+  void _listenToLevelProgress() {
+    if (Firebase.apps.isEmpty || widget.levelStars != null) return;
+    StreakLogicService().evaluateAndSyncProgress().then((result) {
+      if (!mounted || result == null) return;
+      if (result.didBreak && result.breakReason != null) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                'Streak reset to Level 1: ${result.breakReason}',
+                style: const TextStyle(color: Colors.white),
+              ),
+              backgroundColor: const Color(0xFF7A1238),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+      } else if (result.didAdvance) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                'Level ${result.currentLevel} unlocked! Keep going!',
+                style: const TextStyle(color: Colors.white),
+              ),
+              backgroundColor: const Color(0xFF3E1478),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+      }
+    }).catchError((_) {});
+
+    final uid = _authService.currentUser?.uid;
+    if (uid != null) {
+      _logsSub = _syncService.watchUserLogsByDate(uid).listen((logs) {
+        if (!mounted) return;
+        setState(() {
+          _userLogs = logs;
+          _currentPoints = _computeTotalPoints(logs, _levelStars);
+        });
+      }, onError: (_, _) {});
+    }
+
+    _userSub = _authService.watchMyUserDoc()?.listen((snap) {
+      final data = snap.data();
+      if (!mounted || data == null) return;
+
+      final rawLevel = data['currentLevel'];
+      final nextLevel = rawLevel is int ? rawLevel.clamp(1, 20) : _currentActiveLevel;
+
+      final rawStars = data['levelStars'];
+      final parsedStars = <int, int>{};
+      if (rawStars is Map) {
+        rawStars.forEach((key, value) {
+          final lvl = int.tryParse(key.toString());
+          if (lvl != null && value is int) {
+            parsedStars[lvl] = value.clamp(0, 3);
+          }
+        });
+      }
+
+      setState(() {
+        _currentActiveLevel = nextLevel;
+        _levelStars = parsedStars;
+        _currentPoints = _computeTotalPoints(_userLogs, parsedStars);
+      });
+    }, onError: (_, _) {});
+  }
+
+  int _computeTotalPoints(
+    Map<String, Map<String, dynamic>> logs,
+    Map<int, int> stars,
+  ) {
+    var total = 0;
+    for (final day in logs.values) {
+      for (final key in const ['fajr', 'zuhr', 'asr', 'maghrib', 'isha']) {
+        final status = day[key] as String?;
+        if (status == 'on_time') {
+          total += 10;
+        } else if (status == 'late') {
+          total += 5;
+        }
+      }
+      for (final taskKey in const [
+        'tahajjud',
+        'quran',
+        'darood',
+        'sunnat',
+        'bedtime',
+        'charity',
+        'fasting',
+        'fast',
+        'awwabin',
+      ]) {
+        if (day[taskKey] == true) {
+          total += 10;
+        }
+      }
+    }
+    for (final starCount in stars.values) {
+      total += starCount * 50;
+    }
+    return total;
   }
 
   void _handleScroll() {
@@ -90,19 +218,19 @@ class _NoorLevelMapScreenState extends State<NoorLevelMapScreen>
   void _syncPainters(double horizonHeight, double bottomZoneHeight) {
     if (_cachedHorizonHeight == horizonHeight &&
         _cachedBottomZoneHeight == bottomZoneHeight &&
-        _cachedActiveLevel == widget.activeLevel) {
+        _cachedActiveLevel == _currentActiveLevel) {
       return;
     }
     _cachedHorizonHeight = horizonHeight;
     _cachedBottomZoneHeight = bottomZoneHeight;
-    _cachedActiveLevel = widget.activeLevel;
+    _cachedActiveLevel = _currentActiveLevel;
     _horizonPainter = LevelHorizonPainter(
       horizonHeight: horizonHeight,
       ambientAnimation: _ambientController,
       proximityListenable: _proximityNotifier,
     );
     _ambientPainter = LevelMapAmbientPainter(
-      activeLevel: widget.activeLevel,
+      activeLevel: _currentActiveLevel,
       bottomZoneHeight: bottomZoneHeight,
       ambientAnimation: _ambientController,
     );
@@ -122,6 +250,8 @@ class _NoorLevelMapScreenState extends State<NoorLevelMapScreen>
 
   @override
   void dispose() {
+    _userSub?.cancel();
+    _logsSub?.cancel();
     _scrollController
       ..removeListener(_handleScroll)
       ..dispose();
@@ -144,6 +274,21 @@ class _NoorLevelMapScreenState extends State<NoorLevelMapScreen>
   void _handleLevelTap(int level) {
     if (widget.onLevelTap != null) {
       widget.onLevelTap!(level);
+      return;
+    }
+    if (Firebase.apps.isNotEmpty && level > _currentActiveLevel) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Level $level is locked. Complete Level $_currentActiveLevel first!',
+              style: const TextStyle(color: Colors.white),
+            ),
+            backgroundColor: const Color(0xFF3E1478),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       return;
     }
     Navigator.of(context).push(
@@ -204,7 +349,39 @@ class _NoorLevelMapScreenState extends State<NoorLevelMapScreen>
           ),
         );
       },
+      onSignOutTap: _handleSignOut,
     );
+  }
+
+  Future<void> _handleSignOut() async {
+    try {
+      await AuthService().signOut();
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        PageRouteBuilder<void>(
+          transitionDuration: const Duration(milliseconds: 400),
+          pageBuilder: (_, _, _) => const NoorSignInScreen(),
+          transitionsBuilder: (_, animation, _, child) {
+            return FadeTransition(opacity: animation, child: child);
+          },
+        ),
+        (route) => false,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              AuthService.getErrorMessage(e),
+              style: const TextStyle(color: Colors.white),
+            ),
+            backgroundColor: const Color(0xFF7A1238),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    }
   }
 
   @override
@@ -315,7 +492,10 @@ class _NoorLevelMapScreenState extends State<NoorLevelMapScreen>
                                       level: node.level,
                                       radius: node.radius,
                                       isActive:
-                                          node.level == widget.activeLevel,
+                                          node.level == _currentActiveLevel,
+                                      isUnlocked:
+                                          node.level <= _currentActiveLevel,
+                                      stars: _levelStars[node.level] ?? 0,
                                       pulseAnimation: _ambientController,
                                       onTap: () => _handleLevelTap(node.level),
                                     ),
@@ -374,7 +554,7 @@ class _NoorLevelMapScreenState extends State<NoorLevelMapScreen>
                     child: SafeArea(
                       bottom: false,
                       child: LevelHudBar(
-                        points: widget.points,
+                        points: _currentPoints,
                         onProfileTap: widget.onProfileTap,
                         onPointsTap: widget.onPointsTap,
                         onSettingsTap: _handleSettingsTap,

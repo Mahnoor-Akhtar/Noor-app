@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noor/features/calendar/models/calendar_day_record.dart';
 import 'package:noor/features/calendar/screens/calendar_screen.dart';
 import 'package:noor/features/levels/screens/level_map_screen.dart';
 
@@ -96,5 +97,56 @@ void main() {
 
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
+  });
+
+  test('CalendarDaySummary returns empty for unlogged days and parses Firestore maps', () {
+    final empty = CalendarDaySummary.fromFirestoreMap(null);
+    expect(empty.isEmpty, isTrue);
+    expect(empty.prayersLabel, isEmpty);
+
+    final perfect = CalendarDaySummary.fromFirestoreMap({
+      'level': 1,
+      'fajr': 'on_time',
+      'zuhr': 'on_time',
+      'asr': 'on_time',
+      'maghrib': 'on_time',
+      'isha': 'on_time',
+      'is_travel': false,
+      'pending_qaza_count': 0,
+    });
+    expect(perfect.status, CalendarDayStatus.perfect);
+    expect(perfect.prayersLabel, '5/5 Prayers Completed');
+    expect(perfect.lines.length, 1);
+    expect(perfect.encouragement, 'Great Progress!');
+
+    final level2 = CalendarDaySummary.fromFirestoreMap({
+      'level': 2,
+      'fajr': 'on_time',
+      'zuhr': 'on_time',
+      'asr': 'on_time',
+      'maghrib': 'on_time',
+      'isha': 'on_time',
+      'tahajjud': true,
+    });
+    expect(level2.lines.map((l) => l.text).toList(), [
+      '5/5 Prayers Completed',
+      'Tahajjud',
+    ]);
+
+    final level3 = CalendarDaySummary.fromFirestoreMap({
+      'level': 3,
+      'fajr': 'on_time',
+      'zuhr': 'on_time',
+      'asr': 'on_time',
+      'maghrib': 'on_time',
+      'isha': 'on_time',
+      'tahajjud': true,
+      'quran': true,
+    });
+    expect(level3.lines.map((l) => l.text).toList(), [
+      '5/5 Prayers Completed',
+      'Tahajjud',
+      'Quran: 1 Page Daily',
+    ]);
   });
 }

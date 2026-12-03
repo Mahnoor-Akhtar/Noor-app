@@ -1,8 +1,13 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../services/auth_service.dart';
+import '../../../services/prayer_sync_service.dart';
 import '../../auth/widgets/cosmic_glass_card.dart';
 import '../../partner/painters/handshake_emblem_painter.dart';
 import '../../progress/painters/prayer_icons_painter.dart';
@@ -31,9 +36,24 @@ class _NoorCalendarScreenState extends State<NoorCalendarScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ambientController;
   late final CalendarBackdropPainter _backdropPainter;
+  final AuthService _authService = AuthService();
+  final PrayerSyncService _syncService = PrayerSyncService();
+
   late DateTime _focusedMonth;
   late DateTime _selectedDate;
   bool _isPartner = false;
+
+  Map<String, Map<String, dynamic>> _myLogs = const {};
+  Map<String, Map<String, dynamic>> _partnerLogs = const {};
+  int _myCurrentLevel = 1;
+  int _partnerCurrentLevel = 1;
+  StreamSubscription<Map<String, Map<String, dynamic>>>? _myLogsSub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userSub;
+  StreamSubscription<Map<String, Map<String, dynamic>>>? _partnerLogsSub;
+  String? _activePartnerUid;
+
+  bool get _useFirestore =>
+      Firebase.apps.isNotEmpty && _authService.currentUser != null;
 
   static const _monthNames = [
     'January',
@@ -70,7 +90,9 @@ class _NoorCalendarScreenState extends State<NoorCalendarScreen>
   @override
   void initState() {
     super.initState();
-    final initial = widget.initialDate ?? DateTime(2026, 12, 16);
+    final initial =
+        widget.initialDate ??
+        (_useFirestore ? DateTime.now() : DateTime(2026, 12, 16));
     _selectedDate = initial;
     _focusedMonth = DateTime(initial.year, initial.month, 1);
 
@@ -80,6 +102,84 @@ class _NoorCalendarScreenState extends State<NoorCalendarScreen>
     );
     _backdropPainter = CalendarBackdropPainter(
       ambientAnimation: _ambientController,
+    );
+    _startFirestoreLogs();
+  }
+
+  void _startFirestoreLogs() {
+    if (!_useFirestore) return;
+    final uid = _authService.currentUser!.uid;
+
+    _myLogsSub = _syncService.watchUserLogsByDate(uid).listen((logs) {
+      if (!mounted) return;
+      setState(() => _myLogs = logs);
+    }, onError: (_, _) {});
+
+    _userSub = _authService.watchMyUserDoc()?.listen((userSnap) async {
+      final userData = userSnap.data();
+      final myLvl = userData?['currentLevel'];
+      if (mounted && myLvl is int) {
+        setState(() => _myCurrentLevel = myLvl.clamp(1, 20));
+      }
+
+      final partnerUid = userData?['partnerUid'] as String?;
+      if (partnerUid == null || partnerUid.isEmpty) {
+        await _partnerLogsSub?.cancel();
+        _partnerLogsSub = null;
+        _activePartnerUid = null;
+        if (!mounted) return;
+        setState(() => _partnerLogs = const {});
+        return;
+      }
+
+      if (_activePartnerUid == partnerUid) return;
+      _activePartnerUid = partnerUid;
+
+      final partnerProfile = await _authService.getUserProfile(partnerUid);
+      final partnerLvl = partnerProfile?['currentLevel'];
+      if (mounted && partnerLvl is int) {
+        setState(() => _partnerCurrentLevel = partnerLvl.clamp(1, 20));
+      }
+
+      await _partnerLogsSub?.cancel();
+      _partnerLogsSub = _syncService
+          .watchUserLogsByDate(partnerUid)
+          .listen((logs) {
+        if (!mounted) return;
+        setState(() => _partnerLogs = logs);
+      }, onError: (_, _) {});
+    }, onError: (_, _) {});
+  }
+
+  CalendarDayStatus _statusForDate(DateTime date) {
+    if (!_useFirestore) {
+      return CalendarProgressRepository.statusFor(
+        date: date,
+        isPartner: _isPartner,
+      );
+    }
+    final key = PrayerSyncService.todayDateKey(date);
+    final map = _isPartner ? _partnerLogs : _myLogs;
+    final fallbackLvl = _isPartner ? _partnerCurrentLevel : _myCurrentLevel;
+    return CalendarDaySummary.fromFirestoreMap(
+      map[key],
+      fallbackLevel: fallbackLvl,
+    ).status;
+  }
+
+  CalendarDaySummary _summaryForDate(DateTime date) {
+    if (!_useFirestore) {
+      return CalendarProgressRepository.summaryFor(
+        date: date,
+        isPartner: _isPartner,
+      );
+    }
+    final key = PrayerSyncService.todayDateKey(date);
+    final map = _isPartner ? _partnerLogs : _myLogs;
+    final fallbackLvl = _isPartner ? _partnerCurrentLevel : _myCurrentLevel;
+    return CalendarDaySummary.fromFirestoreMap(
+      map[key],
+      fallbackLevel: fallbackLvl,
     );
   }
 
@@ -97,6 +197,9 @@ class _NoorCalendarScreenState extends State<NoorCalendarScreen>
 
   @override
   void dispose() {
+    _myLogsSub?.cancel();
+    _userSub?.cancel();
+    _partnerLogsSub?.cancel();
     _ambientController.dispose();
     super.dispose();
   }
@@ -121,10 +224,7 @@ class _NoorCalendarScreenState extends State<NoorCalendarScreen>
 
   @override
   Widget build(BuildContext context) {
-    final summary = CalendarProgressRepository.summaryFor(
-      date: _selectedDate,
-      isPartner: _isPartner,
-    );
+    final summary = _summaryForDate(_selectedDate);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
@@ -192,6 +292,7 @@ class _NoorCalendarScreenState extends State<NoorCalendarScreen>
                                 isPartner: _isPartner,
                                 monthNames: _monthNames,
                                 weekdays: _weekdays,
+                                statusResolver: _statusForDate,
                                 onPrevMonth: () => _changeMonth(-1),
                                 onNextMonth: () => _changeMonth(1),
                                 onSelectDay: (day) {
@@ -462,6 +563,7 @@ class _CalendarGridCard extends StatelessWidget {
     required this.isPartner,
     required this.monthNames,
     required this.weekdays,
+    required this.statusResolver,
     required this.onPrevMonth,
     required this.onNextMonth,
     required this.onSelectDay,
@@ -472,6 +574,7 @@ class _CalendarGridCard extends StatelessWidget {
   final bool isPartner;
   final List<String> monthNames;
   final List<String> weekdays;
+  final CalendarDayStatus Function(DateTime date) statusResolver;
   final VoidCallback onPrevMonth;
   final VoidCallback onNextMonth;
   final ValueChanged<DateTime> onSelectDay;
@@ -594,10 +697,7 @@ class _CalendarGridCard extends StatelessWidget {
                               cells[row * 7 + col].date,
                               selectedDate,
                             ),
-                        status: CalendarProgressRepository.statusFor(
-                          date: cells[row * 7 + col].date,
-                          isPartner: isPartner,
-                        ),
+                        status: statusResolver(cells[row * 7 + col].date),
                         onTap: cells[row * 7 + col].inMonth
                             ? () => onSelectDay(cells[row * 7 + col].date)
                             : null,
@@ -698,6 +798,10 @@ class _DayCircleCell extends StatelessWidget {
           borderColor = const Color(0xFFFF4D6A);
           fillColor = const Color(0x665B0A24);
           glowColor = const Color(0x88FF4060);
+        case CalendarDayStatus.empty:
+          borderColor = const Color(0x44B89ED8);
+          fillColor = const Color(0x33220845);
+          glowColor = Colors.transparent;
       }
     }
 
@@ -914,29 +1018,32 @@ class _DaySummaryCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 6),
-                _SummaryLine(
-                  icon: summary.status == CalendarDayStatus.missed
-                      ? Icons.close_rounded
-                      : Icons.check_rounded,
-                  badgeColor: summary.status == CalendarDayStatus.perfect
-                      ? const Color(0xFF00E676)
-                      : (summary.status == CalendarDayStatus.late
-                          ? const Color(0xFFFFC838)
-                          : const Color(0xFFFF4D6A)),
-                  text: summary.prayersLabel,
-                ),
-                const SizedBox(height: 4),
-                _SummaryLine(
-                  icon: Icons.check_rounded,
-                  badgeColor: const Color(0xFF00E676),
-                  text: summary.quranLabel,
-                ),
-                const SizedBox(height: 4),
-                _SummaryLine(
-                  icon: Icons.access_time_filled_rounded,
-                  badgeColor: const Color(0xFFFFC838),
-                  text: summary.deedLabel,
-                ),
+                if (summary.isEmpty)
+                  Text(
+                    'No record for this day',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.55),
+                      fontSize: 12.5,
+                    ),
+                  )
+                else ...[
+                  for (var i = 0; i < summary.lines.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 4),
+                    _SummaryLine(
+                      icon: summary.lines[i].isMissed
+                          ? Icons.close_rounded
+                          : (summary.lines[i].isWarning
+                              ? Icons.access_time_filled_rounded
+                              : Icons.check_rounded),
+                      badgeColor: summary.lines[i].isMissed
+                          ? const Color(0xFFFF4D6A)
+                          : (summary.lines[i].isWarning
+                              ? const Color(0xFFFFC838)
+                              : const Color(0xFF00E676)),
+                      text: summary.lines[i].text,
+                    ),
+                  ],
+                ],
               ],
             ),
           ),
@@ -964,10 +1071,12 @@ class _DaySummaryCard extends StatelessWidget {
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    summary.encouragement,
+                    summary.isEmpty ? 'No Data' : summary.encouragement,
                     maxLines: 1,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: summary.isEmpty
+                          ? Colors.white.withValues(alpha: 0.6)
+                          : Colors.white,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w500,
                     ),

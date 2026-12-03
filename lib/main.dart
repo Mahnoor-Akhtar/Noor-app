@@ -1,11 +1,18 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'features/auth/screens/sign_in_screen.dart';
+import 'features/levels/screens/level_map_screen.dart';
 import 'features/splash/noor_splash_screen.dart';
+import 'firebase_options.dart';
+import 'services/auth_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
@@ -34,11 +41,15 @@ class NoorApp extends StatelessWidget {
       home: Builder(
         builder: (context) {
           return NoorSplashScreen(
-            onCompleted: () {
+            onCompleted: () async {
+              final isLoggedIn = await AuthService().isLoggedIn();
+              if (!context.mounted) return;
               Navigator.of(context).pushReplacement(
                 PageRouteBuilder<void>(
                   transitionDuration: const Duration(milliseconds: 500),
-                  pageBuilder: (_, _, _) => const NoorSignInScreen(),
+                  pageBuilder: (_, _, _) => isLoggedIn
+                      ? const NoorLevelMapScreen()
+                      : const NoorSignInScreen(),
                   transitionsBuilder: (_, animation, _, child) {
                     return FadeTransition(opacity: animation, child: child);
                   },

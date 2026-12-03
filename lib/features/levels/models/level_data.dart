@@ -9,6 +9,7 @@ class LevelDefinition {
     required this.days,
     required this.taskSummary,
     required this.quote,
+    this.lateLimit = 10,
   });
 
   final int level;
@@ -17,6 +18,22 @@ class LevelDefinition {
   final int days;
   final String taskSummary;
   final String quote;
+  final int lateLimit;
+
+  static int lateLimitForLevel(int level) {
+    if (level <= 1) return 10;
+    if (level <= 4) return 8;
+    if (level <= 9) return 5;
+    if (level <= 11) return 2;
+    return 0;
+  }
+
+  static LevelDefinition byLevel(int level) {
+    return kGameLevels.firstWhere(
+      (l) => l.level == level,
+      orElse: () => kGameLevels.first,
+    );
+  }
 }
 
 /// Complete 10-level progression list matching the Noor Level Data List.
