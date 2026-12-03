@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "888348156360",
+    "project_id": "noor-80449",
+    "storage_bucket": "noor-80449.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:888348156360:android:0fec70b4bc1dc61f4f60fd",
+        "android_client_info": {
+          "package_name": "com.noor.app.noor"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDWux86OaGyaM5JOLE1svJBPsKBJaWUwlU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

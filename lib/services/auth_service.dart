@@ -1,0 +1,208 @@
+import 'dart:math' as math;
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+/// Service responsible for Firebase Authentication and Firestore user profile
+/// management (including partner invite-code linking) for the Noor app.
+class AuthService {
+  /// Creates an [AuthService] instance.
+  ///
+  /// Optional [auth] and [firestore] dependencies can be injected for testing;
+  /// otherwise [FirebaseAuth.instance] and [FirebaseFirestore.instance] are used
+  /// lazily when a method is invoked.
+  AuthService({
+    FirebaseAuth? auth,
+    FirebaseFirestore? firestore,
+  })  : _injectedAuth = auth,
+        _injectedFirestore = firestore;
+
+  final FirebaseAuth? _injectedAuth;
+  final FirebaseFirestore? _injectedFirestore;
+
+  FirebaseAuth get _auth => _injectedAuth ?? FirebaseAuth.instance;
+  FirebaseFirestore get _firestore =>
+      _injectedFirestore ?? FirebaseFirestore.instance;
+
+  /// Returns the currently signed-in Firebase [User], or `null` if signed out.
+  User? get currentUser => _auth.currentUser;
+
+  /// Stream of authentication state changes.
+  Stream<User?> get authStateChanges => _auth.authStateChanges();
+
+  /// Registers a new user with email & password, creates their Firestore profile
+  /// in the `users` collection, and links them with a partner if a valid
+  /// [partnerInviteCode] is provided.
+  Future<UserCredential> signUp({
+    required String fullName,
+    required String email,
+    required String password,
+    String? partnerInviteCode,
+  }) async {
+    final trimmedName = fullName.trim();
+    final trimmedEmail = email.trim();
+    final trimmedInviteCode = partnerInviteCode?.trim() ?? '';
+
+    // 1. Create the Firebase Authentication account.
+    final credential = await _auth.createUserWithEmailAndPassword(
+      email: trimmedEmail,
+      password: password,
+    );
+
+    final user = credential.user;
+    if (user == null) {
+      throw FirebaseAuthException(
+        code: 'user-creation-failed',
+        message: 'Unable to create user account. Please try again.',
+      );
+    }
+
+    try {
+      // Keep the Firebase Auth display name in sync with the user's profile.
+      await user.updateDisplayName(trimmedName);
+
+      // 2. If a partner invite code was provided, locate the partner's document.
+      String? partnerUid;
+      if (trimmedInviteCode.isNotEmpty) {
+        partnerUid = await _findPartnerUidByInviteCode(
+          inviteCode: trimmedInviteCode,
+          excludeUid: user.uid,
+        );
+
+        if (partnerUid == null) {
+          throw FirebaseAuthException(
+            code: 'invalid-invite-code',
+            message:
+                'No partner found with invite code "$trimmedInviteCode". Please check the code and try again.',
+          );
+        }
+      }
+
+      // 3. Save the new user's profile and (optionally) link both partners
+      // atomically using a Firestore WriteBatch.
+      final usersCollection = _firestore.collection('users');
+      final batch = _firestore.batch();
+      final generatedInviteCode = _generateInviteCode();
+
+      batch.set(usersCollection.doc(user.uid), {
+        'uid': user.uid,
+        'name': trimmedName,
+        'email': trimmedEmail,
+        'currentLevel': 1,
+        'inviteCode': generatedInviteCode,
+        'partnerUid': partnerUid,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      if (partnerUid != null) {
+        // Update the partner's document so both users reference each other.
+        batch.update(usersCollection.doc(partnerUid), {
+          'partnerUid': user.uid,
+        });
+      }
+
+      await batch.commit();
+      return credential;
+    } catch (e) {
+      // Roll back the Auth user if Firestore persistence or partner lookup fails
+      // so the user isn't left with a half-created account on retry.
+      try {
+        await user.delete();
+      } catch (_) {
+        // Ignore rollback errors and surface the original failure.
+      }
+      rethrow;
+    }
+  }
+
+  /// Signs in an existing user using email and password.
+  Future<UserCredential> signIn({
+    required String email,
+    required String password,
+  }) async {
+    return _auth.signInWithEmailAndPassword(
+      email: email.trim(),
+      password: password,
+    );
+  }
+
+  /// Signs out the currently authenticated user.
+  Future<void> signOut() async {
+    await _auth.signOut();
+  }
+
+  /// Finds a partner's UID in the `users` collection matching [inviteCode].
+  ///
+  /// Checks the `inviteCode` field first and falls back to matching the
+  /// document ID directly in case a user shares their UID.
+  Future<String?> _findPartnerUidByInviteCode({
+    required String inviteCode,
+    required String excludeUid,
+  }) async {
+    final usersCollection = _firestore.collection('users');
+
+    final querySnapshot = await usersCollection
+        .where('inviteCode', isEqualTo: inviteCode)
+        .limit(1)
+        .get();
+
+    if (querySnapshot.docs.isNotEmpty) {
+      final partnerDoc = querySnapshot.docs.first;
+      return partnerDoc.id == excludeUid ? null : partnerDoc.id;
+    }
+
+    // Fallback: check if the invite code matches a user document ID directly.
+    final directDoc = await usersCollection.doc(inviteCode).get();
+    if (directDoc.exists && directDoc.id != excludeUid) {
+      return directDoc.id;
+    }
+
+    return null;
+  }
+
+  /// Generates a 6-digit numeric invite code for newly registered users.
+  String _generateInviteCode() {
+    final random = math.Random.secure();
+    final number = 100000 + random.nextInt(900000);
+    return number.toString();
+  }
+
+  /// Translates Firebase and general exceptions into user-friendly messages
+  /// suitable for displaying in a SnackBar.
+  static String getErrorMessage(Object error) {
+    if (error is FirebaseAuthException) {
+      switch (error.code) {
+        case 'email-already-in-use':
+          return 'This email is already in use. Please login or use another email.';
+        case 'invalid-email':
+          return 'Please enter a valid email address.';
+        case 'weak-password':
+          return 'Password is too weak. Please use at least 6 characters.';
+        case 'user-not-found':
+          return 'No account found with that email address.';
+        case 'wrong-password':
+          return 'Wrong password. Please check your password and try again.';
+        case 'invalid-credential':
+          return 'Invalid email or password. Please try again.';
+        case 'user-disabled':
+          return 'This account has been disabled.';
+        case 'too-many-requests':
+          return 'Too many attempts. Please wait a moment and try again.';
+        case 'network-request-failed':
+          return 'Network error. Please check your internet connection.';
+        case 'operation-not-allowed':
+          return 'Email/password authentication is not enabled.';
+        case 'invalid-invite-code':
+          return error.message ?? 'Invalid partner invite code.';
+        default:
+          return error.message ?? 'Authentication failed. Please try again.';
+      }
+    }
+
+    if (error is FirebaseException) {
+      return error.message ?? 'A server error occurred. Please try again.';
+    }
+
+    return 'Something went wrong. Please try again.';
+  }
+}
